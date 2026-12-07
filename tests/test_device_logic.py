@@ -159,13 +159,36 @@ class TestMysaDeviceLogic:
 
     def test_normalize_state_infloor_duty_loop(self):
         """Test In-Floor specialized keys (heatStat, lineVtg)."""
-        # heatStat -> DutyCycle
+        # heatStat is the relay state (0/1), not a duty cycle
         # lineVtg -> Voltage
-        state = {"heatStat": 50, "lineVtg": 240, "sl": 3}
+        state = {"heatStat": 1, "lineVtg": 240, "sl": 3}
         MysaDeviceLogic.normalize_state(state)
 
-        assert state["DutyCycle"] == 50
+        assert state["HeatStat"] == 1
+        assert "DutyCycle" not in state
+        assert "Duty" not in state
         assert state["Voltage"] == 240
+
+    def test_normalize_state_infloor_msg17_telemetry(self):
+        """Test INF-V1 MsgType 17 body (dutyCycle as a 0-1 fraction)."""
+        # Captured from an INF-V1-0 (firmware 3.17.6.5) on /v1/dev/<id>/out
+        state = {
+            "ambTemp": 19.4,
+            "flrSnsrTemp": 23.0,
+            "hum": 41.0,
+            "trackedSnsr": 3,
+            "stpt": 22.0,
+            "lineVtg": 240,
+            "heatStat": 0,
+            "dutyCycle": 0.4258,
+        }
+        MysaDeviceLogic.normalize_state(state)
+
+        assert state["Duty"] == 0.4258
+        assert state["DutyCycle"] == 0.4258
+        assert state["HeatStat"] == 0
+        assert state["Voltage"] == 240
+        assert state["Infloor"] == 23.0
 
     def test_normalize_state_infloor_sensor_mode(self):
         """Test normalization of SensorMode and Infloor variants."""

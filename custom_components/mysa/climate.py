@@ -430,7 +430,9 @@ class MysaClimate(
                 pass
 
         # Fallback: Priority checking Duty Cycle if temps unavailable
-        duty = self._extract_value(state, ["dc", "Duty", "dtyCycle", "DutyCycle"])
+        duty = self._extract_value(
+            state, ["dc", "Duty", "dtyCycle", "dutyCycle", "DutyCycle"]
+        )
         if duty is not None and float(duty) > 0:
             return HVACAction.HEATING
 

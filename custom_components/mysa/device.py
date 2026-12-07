@@ -169,7 +169,7 @@ class MysaDeviceLogic:
         tc_val = get_v(["target_cool", "coolSetpoint"])
         if tc_val is not None:
             state["target_cool"] = tc_val
-        duty_val = get_v(["dc", "Duty", "dtyCycle", "DutyCycle"])
+        duty_val = get_v(["dc", "Duty", "dtyCycle", "dutyCycle", "DutyCycle"])
         if duty_val is not None:
             state["Duty"] = duty_val
         rssi_val = get_v(["rssi", "Rssi", "RSSI"])
@@ -221,9 +221,15 @@ class MysaDeviceLogic:
                 except (ValueError, TypeError):
                     pass
 
-        duty_val = get_v(["dc", "Duty", "DutyCycle", "heatStat"])
+        # In-Floor (INF-V1) MsgType 17 telemetry reports the duty cycle as
+        # "dutyCycle" (fraction 0-1). "heatStat" is the instantaneous relay
+        # state (0/1), not a duty cycle, so it is kept separately.
+        duty_val = get_v(["dc", "Duty", "dutyCycle", "DutyCycle"])
         if duty_val is not None:
             state["DutyCycle"] = duty_val
+        heat_stat = get_v(["heatStat"])
+        if heat_stat is not None:
+            state["HeatStat"] = heat_stat
 
         # Voltage (lineVtg for In-Floor)
         volt_val = get_v(["loadVtg", "voltage", "lineVtg"])

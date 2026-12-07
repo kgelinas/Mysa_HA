@@ -509,7 +509,7 @@ class MysaDiagnosticSensor(
         # Mapping variants
         self._keys = [sensor_key]
         if sensor_key == "Duty":
-            self._keys = ["dc", "Duty", "dtyCycle", "DutyCycle"]
+            self._keys = ["dc", "Duty", "dtyCycle", "dutyCycle", "DutyCycle"]
         elif sensor_key == "Rssi":
             self._keys = ["rssi", "Rssi", "RSSI"]
         elif sensor_key == "Voltage":
@@ -725,7 +725,12 @@ class MysaPowerSensor(
         force_simulated = getattr(self._api, "simulated_energy", False)
 
         # Get duty cycle (used in both real and simulated calculations)
-        duty = self._extract_value(state, ["dc", "Duty", "dtyCycle", "DutyCycle"]) or 0
+        duty = (
+            self._extract_value(
+                state, ["dc", "Duty", "dtyCycle", "dutyCycle", "DutyCycle"]
+            )
+            or 0
+        )
         try:
             duty_float = float(duty)
             if duty_float > 1:
@@ -879,7 +884,9 @@ class MysaCurrentSensor(
         if wattage == 0:
             est_current = float(self._entry.options.get("estimated_max_current", 0))
             if est_current > 0:
-                duty = self._extract_value(state, ["dc", "Duty", "DutyCycle"])
+                duty = self._extract_value(
+                    state, ["dc", "Duty", "dutyCycle", "DutyCycle"]
+                )
                 if duty is not None:
                     try:
                         duty_float = float(duty)
@@ -890,7 +897,9 @@ class MysaCurrentSensor(
                         pass
         else:
             voltage = self._extract_value(state, ["Voltage", "LineVoltage"]) or 240
-            duty = self._extract_value(state, ["dc", "Duty", "DutyCycle"])
+            duty = self._extract_value(
+                state, ["dc", "Duty", "dutyCycle", "DutyCycle"]
+            )
 
             if duty is not None:
                 try:

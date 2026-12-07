@@ -1537,6 +1537,31 @@ class TestSensorCoverage:
         # 240V * 10A * 100% duty = 2400W
         assert sensor.native_value == 2400.0
 
+    async def test_power_sensor_infloor_msg17(
+        self, hass, mock_coordinator, mock_config_entry
+    ):
+        """Test INF-V1 power from MsgType 17 'dutyCycle' (0-1 fraction)."""
+        from custom_components.mysa.device import MysaDeviceLogic
+
+        state = {"Current": 2.01864, "lineVtg": 240, "heatStat": 0, "dutyCycle": 0.5}
+        MysaDeviceLogic.normalize_state(state)
+
+        async def async_update():
+            return {"device1": state}
+
+        mock_coordinator.update_method = async_update
+        await mock_coordinator.async_refresh()
+
+        device_data = {"Id": "device1", "Name": "Test", "Model": "INF-V1-0"}
+        mock_api = MagicMock()
+        mock_api.simulated_energy = False
+        sensor = MysaPowerSensor(
+            mock_coordinator, "device1", device_data, mock_api, mock_config_entry
+        )
+
+        # 240V * 2.01864A * 50% duty = 242.2W
+        assert sensor.native_value == 242.2
+
     async def test_power_sensor_exceptions(
         self, hass, mock_coordinator, mock_config_entry
     ):
