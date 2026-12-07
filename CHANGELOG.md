@@ -3,6 +3,13 @@
 All notable changes to this project will be documented in this file.
 
 
+## [Unreleased]
+### Fixed
+- **In-Floor Power & Energy** (#19): Active Power and Energy no longer stay at 0 (or at a stale startup value) on INF-V1 devices. The duty cycle is now read from the `dutyCycle` key that INF-V1 telemetry uses, and power is 0 W while `heatStat` reports the heater off. `heatStat` is no longer mistaken for a duty cycle (it made a running heater count as 100%).
+- **Energy Integration**: The Energy sensor now integrates the power that was in effect since the previous update, instead of applying the newly reported power to the whole elapsed interval.
+- **Telemetry After Startup/Reboot**: The telemetry stream is requested as soon as MQTT connects and again whenever a device reports a reboot, instead of waiting up to 120 s for the next periodic poll.
+
+
 ## [0.9.2] - 2026-03-22
 ### Added
 - **ST-V1 Support**: Added full support for Central AC/Heat (ST-V1) devices, including mode parsing via 3-digit config codes.
