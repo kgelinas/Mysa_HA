@@ -1559,7 +1559,17 @@ class TestSensorCoverage:
             mock_coordinator, "device1", device_data, mock_api, mock_config_entry
         )
 
-        # 240V * 2.01864A * 50% duty = 242.2W
+        # Heater off (heatStat 0): the reported duty cycle is the last value,
+        # not current consumption
+        assert sensor.native_value == 0.0
+
+        # Heater on (heatStat 1): 240V * 2.01864A * 50% duty = 242.2W
+        state["heatStat"] = 1
+        MysaDeviceLogic.normalize_state(state)
+        assert sensor.native_value == 242.2
+
+        # Unparseable heatStat is ignored
+        state["HeatStat"] = "unknown"
         assert sensor.native_value == 242.2
 
     async def test_power_sensor_exceptions(

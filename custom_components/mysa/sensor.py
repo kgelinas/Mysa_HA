@@ -738,6 +738,16 @@ class MysaPowerSensor(
         except (ValueError, TypeError):
             duty_float = 0.0
 
+        # In-Floor (INF-V1) devices keep reporting their last duty cycle while
+        # the heater is off. "HeatStat" (0/1) says whether it is heating now.
+        heat_stat = self._extract_value(state, ["HeatStat"])
+        if heat_stat is not None:
+            try:
+                if float(heat_stat) == 0:
+                    duty_float = 0.0
+            except (ValueError, TypeError):
+                pass
+
         # 1. Try real data (Voltage * Current * DutyCycle)
         # Note: Current sensor reports "last on" value, not instantaneous.
         # We must multiply by duty cycle to get actual power consumption.
