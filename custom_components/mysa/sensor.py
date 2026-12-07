@@ -970,6 +970,7 @@ class MysaEnergySensor(
         self._attr_device_class: Any = SensorDeviceClass.ENERGY
         self._attr_native_value: Any = 0.0
         self._last_update: float | None = None
+        self._last_power: float = 0.0
         self._attr_suggested_display_precision = 4
 
     async def async_added_to_hass(self) -> None:
@@ -1004,12 +1005,11 @@ class MysaEnergySensor(
             # Time delta in hours
             diff = (now - self._last_update) / 3600.0
 
-            # Get current power (W)
-            # Power sensor native value is StateType, could be string or None
-            power_val = self._power_sensor.native_value
-            power: float = 0.0
-            if isinstance(power_val, (int, float)):
-                power = float(power_val)
+            # Use the power that was in effect since the previous update
+            # (left Riemann sum). Using the newly reported power for the whole
+            # elapsed interval over-counts when updates are sparse, e.g. a
+            # heater that just turned on after a long idle gap.
+            power = self._last_power
 
             if power > 0:
                 # Energy (kWh) = (Power (W) / 1000) * Time (h)
@@ -1021,6 +1021,10 @@ class MysaEnergySensor(
                 self._attr_native_value = round(current_energy + added_energy, 4)
 
         self._last_update = now
+        power_val = self._power_sensor.native_value
+        self._last_power = (
+            float(power_val) if isinstance(power_val, (int, float)) else 0.0
+        )
         self.async_write_ha_state()
 
     @property
