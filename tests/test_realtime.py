@@ -568,12 +568,16 @@ class TestMysaRealtime:
             "device": "SERIAL123",
         }
         res = rt._extract_state_update(payload)
-        assert res == {"ip": "192.168.1.10", "FirmwareVersion": "1.2.3"}
+        assert res == {
+            "_booted": True,
+            "ip": "192.168.1.10",
+            "FirmwareVersion": "1.2.3",
+        }
 
         # Partial MsgType 10 with 'ver'
         payload_ver = {"msg": 10, "ver": "1.2.4"}
         res_ver = rt._extract_state_update(payload_ver)
-        assert res_ver == {"FirmwareVersion": "1.2.4"}
+        assert res_ver == {"_booted": True, "FirmwareVersion": "1.2.4"}
 
     async def test_extract_state_update_msg_4(self, mock_hass):
         """Test extraction of MsgType 4 (Logs)."""
@@ -593,6 +597,15 @@ class TestMysaRealtime:
         payload_both = {"msg": 4, "Message": "Local IP: 1.1.1.1 Device Serial: ST-V1-0"}
         res_both = rt._extract_state_update(payload_both)
         assert res_both == {"ip": "1.1.1.1", "serial_number": "ST-V1-0"}
+
+        # Boot log (captured from an INF-V1-0 after a reboot)
+        payload_boot = {
+            "MsgType": 4,
+            "Level": "INFO",
+            "Message": "Booted firmware: Firmware Version: 3.17.6.5 | Device Model:"
+            " mysa-v1-update0 core0 reason: 12 core1 reason: 12 custom reason: 4",
+        }
+        assert rt._extract_state_update(payload_boot) == {"_booted": True}
 
         # Irrelevant log
         payload_none = {"msg": 4, "Message": "Just a log message"}
@@ -774,6 +787,7 @@ class TestRealtimeCoverage:
         payload2 = {"msg": 10, "ver": "2.0.0"}
         update2 = realtime._extract_state_update(payload2)
         assert update2["FirmwareVersion"] == "2.0.0"
+        assert update2["_booted"] is True
 
     def test_extract_msg_type_30_timestamp(self, realtime):
         """Test MsgType 30 timestamp extraction."""
