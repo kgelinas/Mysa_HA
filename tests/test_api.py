@@ -729,6 +729,7 @@ class TestMysaApi:
         api.realtime.start = AsyncMock()
         api.realtime.wait_until_connected = AsyncMock(return_value=True)
         api.update_request = AsyncMock()
+        api.async_send_state_poll = AsyncMock()
         api.devices = {"dev1": {}, "dev2": {}}
 
         # Capture the foreground task (wait_and_refresh) via async_create_task
@@ -762,6 +763,11 @@ class TestMysaApi:
         assert api.update_request.call_count == 2
         api.update_request.assert_any_call("dev1")
         api.update_request.assert_any_call("dev2")
+        # Telemetry stream is requested at startup, not after the first
+        # 120 s periodic poll
+        assert api.async_send_state_poll.call_count == 2
+        api.async_send_state_poll.assert_any_call("dev1")
+        api.async_send_state_poll.assert_any_call("dev2")
 
     async def test_start_mqtt_listener_timeout(self, mock_api):
         """Test start_mqtt_listener handles connection timeout."""

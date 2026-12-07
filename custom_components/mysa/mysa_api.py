@@ -1989,6 +1989,10 @@ class MysaApi:
                 tasks.append(self.fetch_stv10_shadows(device_id))
             else:
                 tasks.append(self.update_request(device_id))
+                # Start the telemetry stream now rather than at the first
+                # periodic poll (120 s later). Until it arrives, sensors only
+                # have the cloud's cached state, e.g. a stale duty cycle.
+                tasks.append(self.async_send_state_poll(device_id))
 
         if tasks:
             await asyncio.gather(*tasks)
