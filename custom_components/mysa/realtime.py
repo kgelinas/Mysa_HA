@@ -513,7 +513,8 @@ class MysaRealtime:
 
     def _extract_boot_info(self, payload: dict[str, Any]) -> dict[str, Any] | None:
         """Extract info from MsgType 10."""
-        update = {}
+        # MsgType 10 is sent after a device boots
+        update: dict[str, Any] = {"_booted": True}
         if payload.get("ip"):
             update["ip"] = payload.get("ip")
         if payload.get("version"):
@@ -537,6 +538,9 @@ class MysaRealtime:
             if "Local IP:" in temp:
                 temp = temp.split("Local IP:")[0]
             update["serial_number"] = temp.strip()
+        if "Booted firmware" in message:
+            # Logged by legacy devices right after they (re)boot
+            update["_booted"] = True
 
         return update if update else None
 

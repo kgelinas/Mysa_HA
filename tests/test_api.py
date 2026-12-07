@@ -189,6 +189,13 @@ class TestMysaApi:
             "dev2", {"Device": "dev2", "Timestamp": ANY, "MsgType": 11, "Timeout": 300}, api.client.user_id, msg_type=11, wrap=False, use_persistent_only=True
         )
 
+        # 3b. Debounced within 60 s, unless forced (e.g. after a reboot)
+        api.realtime.send_command.reset_mock()
+        await api.async_send_state_poll("dev2")
+        api.realtime.send_command.assert_not_called()
+        await api.async_send_state_poll("dev2", force=True)
+        api.realtime.send_command.assert_called_once()
+
         # 4. Exception handling
         api.realtime.send_command.reset_mock()
         api.realtime.send_command.side_effect = Exception("Test Error")
@@ -451,6 +458,31 @@ class TestMysaApi:
         state_update = {"format": "F"}
         api._extract_stv10_shadow_data(state_update)
         assert state_update["temperature_format"] == "F"
+
+    async def test_on_mqtt_update_boot_requests_telemetry(self, mock_api):
+        """A rebooted legacy device is polled again right away."""
+        api = mock_api
+        api.devices["dev1"]["ip"] = "1.2.3.4"
+        api.states["dev1"] = {"FirmwareVersion": "3.17.6.5", "ip": "1.2.3.4"}
+        api.async_send_state_poll = MagicMock(return_value="poll")
+
+        await api._on_mqtt_update("dev1", {"_booted": True, "ip": "1.2.3.4"})
+
+        api.async_send_state_poll.assert_called_once_with("dev1", force=True)
+        api.hass.async_create_task.assert_any_call("poll")
+        # The marker is not stored as device state
+        assert "_booted" not in api.states["dev1"]
+
+    async def test_on_mqtt_update_boot_stv10_not_polled(self, mock_api):
+        """ST-V1-0 devices use shadows and are not polled after a boot."""
+        api = mock_api
+        api.devices["s1"] = {"Model": "ST-V1-0"}
+        api.states["s1"] = {"FirmwareVersion": "1.0", "ip": "1.2.3.4"}
+        api.async_send_state_poll = MagicMock()
+
+        await api._on_mqtt_update("s1", {"_booted": True})
+
+        api.async_send_state_poll.assert_not_called()
 
     async def test_on_mqtt_update_flatten(self, mock_api):
         """Test flattening of state payload."""
@@ -729,6 +761,7 @@ class TestMysaApi:
         api.realtime.start = AsyncMock()
         api.realtime.wait_until_connected = AsyncMock(return_value=True)
         api.update_request = AsyncMock()
+        api.async_send_state_poll = AsyncMock()
         api.devices = {"dev1": {}, "dev2": {}}
 
         # Capture the foreground task (wait_and_refresh) via async_create_task
@@ -762,6 +795,11 @@ class TestMysaApi:
         assert api.update_request.call_count == 2
         api.update_request.assert_any_call("dev1")
         api.update_request.assert_any_call("dev2")
+        # Telemetry stream is requested at startup, not after the first
+        # 120 s periodic poll
+        assert api.async_send_state_poll.call_count == 2
+        api.async_send_state_poll.assert_any_call("dev1")
+        api.async_send_state_poll.assert_any_call("dev2")
 
     async def test_start_mqtt_listener_timeout(self, mock_api):
         """Test start_mqtt_listener handles connection timeout."""

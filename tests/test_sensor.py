@@ -1537,6 +1537,41 @@ class TestSensorCoverage:
         # 240V * 10A * 100% duty = 2400W
         assert sensor.native_value == 2400.0
 
+    async def test_power_sensor_infloor_msg17(
+        self, hass, mock_coordinator, mock_config_entry
+    ):
+        """Test INF-V1 power from MsgType 17 'dutyCycle' (0-1 fraction)."""
+        from custom_components.mysa.device import MysaDeviceLogic
+
+        state = {"Current": 2.01864, "lineVtg": 240, "heatStat": 0, "dutyCycle": 0.5}
+        MysaDeviceLogic.normalize_state(state)
+
+        async def async_update():
+            return {"device1": state}
+
+        mock_coordinator.update_method = async_update
+        await mock_coordinator.async_refresh()
+
+        device_data = {"Id": "device1", "Name": "Test", "Model": "INF-V1-0"}
+        mock_api = MagicMock()
+        mock_api.simulated_energy = False
+        sensor = MysaPowerSensor(
+            mock_coordinator, "device1", device_data, mock_api, mock_config_entry
+        )
+
+        # Heater off (heatStat 0): the reported duty cycle is the last value,
+        # not current consumption
+        assert sensor.native_value == 0.0
+
+        # Heater on (heatStat 1): 240V * 2.01864A * 50% duty = 242.2W
+        state["heatStat"] = 1
+        MysaDeviceLogic.normalize_state(state)
+        assert sensor.native_value == 242.2
+
+        # Unparseable heatStat is ignored
+        state["HeatStat"] = "unknown"
+        assert sensor.native_value == 242.2
+
     async def test_power_sensor_exceptions(
         self, hass, mock_coordinator, mock_config_entry
     ):
@@ -1706,8 +1741,12 @@ class TestSensorCoverage:
             assert sensor.native_value == 10.5
             assert sensor._last_update is not None
 
-        # Test Update (Riemann Sum)
+        # Test Update (left Riemann sum: power since the previous update)
         old_time = sensor._last_update
+        # First update records the current power; nothing accrued yet
+        with patch("time.time", return_value=old_time):
+            sensor._handle_coordinator_update()
+            assert sensor.native_value == 10.5
         # Simulate 1 hour passing
         with patch("time.time", return_value=old_time + 3600):
             sensor._handle_coordinator_update()
@@ -2231,18 +2270,25 @@ async def test_energy_sensor_accumulation_logic(
         energy_sensor._handle_coordinator_update()
         assert energy_sensor.native_value == 0.0
 
-    # T2: 1 hour later, Power now 1000W
+    # T2: 1 hour later, Power now 1000W. The heater was off for the
+    # past hour, so nothing accrues for that interval.
     power_sensor.native_value = 1000.0
     t2 = t1 + 3600
     with patch("time.time", return_value=t2):
         energy_sensor._handle_coordinator_update()
-        # 1000W * 1h = 1000 Wh = 1 kWh
-        assert energy_sensor.native_value == 1.0
+        assert energy_sensor.native_value == 0.0
 
-    # T3: 1 hour later, Power drops to 0W
+    # T3: 1 hour later, Power drops to 0W. 1000W was in effect for the
+    # past hour: 1000W * 1h = 1 kWh
     power_sensor.native_value = 0.0
     t3 = t2 + 3600
     with patch("time.time", return_value=t3):
+        energy_sensor._handle_coordinator_update()
+        assert energy_sensor.native_value == 1.0
+
+    # T4: 1 hour later, still 0W: no further accrual
+    t4 = t3 + 3600
+    with patch("time.time", return_value=t4):
         energy_sensor._handle_coordinator_update()
         assert energy_sensor.native_value == 1.0
 

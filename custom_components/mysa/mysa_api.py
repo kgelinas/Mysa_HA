@@ -350,6 +350,9 @@ class MysaApi:
                 _LOGGER.debug("Unknown device (safe ID: %s), likely stale", safe_id)
                 return
 
+        # A device that just rebooted has stopped streaming telemetry
+        booted = bool(state_update.pop("_booted", False))
+
         # Normalize
         # Handle 'delta' payload structure where 'state' is a root key
         if "state" in state_update and isinstance(state_update["state"], dict):
@@ -418,6 +421,16 @@ class MysaApi:
         self._update_state_cache(device_id, state_update, filter_stale=False)
 
         _LOGGER.debug("MQTT state update for %s", device_id)
+
+        # A reboot ends the telemetry stream started by an earlier state poll
+        # (some devices reboot when asked for metadata with MsgType 7). Ask for
+        # it again now instead of waiting up to 120 s for the next periodic
+        # poll; until then sensors only have the cloud's cached state.
+        if booted and not MysaDeviceLogic.is_stv10_device(self.devices.get(device_id)):
+            _LOGGER.debug("Device %s booted, requesting telemetry stream", device_id)
+            self.hass.async_create_task(
+                self.async_send_state_poll(device_id, force=True)
+            )
 
         # Proactive Metadata Check:
         # If firmware OR IP is missing, nudge the device.
@@ -904,16 +917,17 @@ class MysaApi:
             device_id, body, self.client.user_id, msg_type=7, wrap=False
         )
 
-    async def async_send_state_poll(self, device_id: str) -> None:
+    async def async_send_state_poll(self, device_id: str, force: bool = False) -> None:
         """Force device to broadcast current state via MQTT (MsgType 11).
 
         This is a legacy protocol command (used by the official app) that wakes
         up the device and forces it to aggressively report state for the given timeout.
+        Set force to skip the 60 s debounce, e.g. after the device rebooted.
         """
         # Debounce: Only one poll every 60 seconds per device
         now = time.time()
         last_poll = self._last_mqtt_poll_time.get(device_id, 0)
-        if now - last_poll < 60:
+        if not force and now - last_poll < 60:
             return
 
         device = self.devices.get(device_id, {})
@@ -1989,6 +2003,10 @@ class MysaApi:
                 tasks.append(self.fetch_stv10_shadows(device_id))
             else:
                 tasks.append(self.update_request(device_id))
+                # Start the telemetry stream now rather than at the first
+                # periodic poll (120 s later). Until it arrives, sensors only
+                # have the cloud's cached state, e.g. a stale duty cycle.
+                tasks.append(self.async_send_state_poll(device_id))
 
         if tasks:
             await asyncio.gather(*tasks)
