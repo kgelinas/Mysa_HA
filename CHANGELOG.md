@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 
 
+## [Unreleased]
+### Fixed
+- **Stale sensors on BB-V2 / Lite devices**: Current temperature and heating status no longer stay frozen until the official app is opened. The integration now sends the app's "stream heartbeat" (`POST /mysa-legacy/stream/home/<homeId>` with `{"timeout": 300}`) for every home, at most every 240s, which makes the backend ask the devices to report fresh readings. Failures are logged and never break a refresh.
+- **HTTP polling starved by MQTT**: every MQTT push reset the coordinator's 120s timer, so on accounts with chatty devices the HTTP poll (and the heartbeat) never ran after startup. A 30s tick now forces a refresh when the last HTTP poll is overdue, and also sends the stream heartbeat on its own schedule (every 240s per home) so it can never lapse past the device's 300s window.
+- **Faster HTTP reads for Lite devices**: accounts with a Lite model (`-L`) poll every 60s instead of 120s, because Lite devices send little MQTT telemetry.
+
 ## [0.9.2] - 2026-03-22
 ### Added
 - **ST-V1 Support**: Added full support for Central AC/Heat (ST-V1) devices, including mode parsing via 3-digit config codes.

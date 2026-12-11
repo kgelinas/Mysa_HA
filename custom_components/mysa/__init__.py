@@ -15,12 +15,29 @@ from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import DOMAIN, PLATFORMS
 from .mysa_api import MysaApi
 
 _LOGGER = logging.getLogger(__name__)
+
+HTTP_POLL_INTERVAL = timedelta(seconds=120)
+# Lite devices send little MQTT telemetry and depend on HTTP reads, so read faster.
+HTTP_POLL_INTERVAL_FAST = timedelta(seconds=60)
+# Tick that drives the stream heartbeat and the overdue-poll check.
+HTTP_POLL_WATCHDOG = timedelta(seconds=30)
+
+
+def _poll_interval_for(devices: Any) -> timedelta:
+    """Pick the HTTP poll interval: faster when a Lite device is present."""
+    if isinstance(devices, dict):
+        for data in devices.values():
+            model = str(data.get("Model", "")).upper() if isinstance(data, dict) else ""
+            if model.endswith("-L") or "LITE" in model:
+                return HTTP_POLL_INTERVAL_FAST
+    return HTTP_POLL_INTERVAL
 
 
 @dataclass
@@ -72,7 +89,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry[MysaData]) -
         name="mysa_integration",
         update_method=async_update_data,
         # Slower polling since MQTT provides real-time updates
-        update_interval=timedelta(seconds=120),
+        update_interval=HTTP_POLL_INTERVAL,
         config_entry=entry,
     )
 
@@ -151,6 +168,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry[MysaData]) -
 
     # Pre-fetch devices and capabilities before starting platforms
     await api.get_devices()
+    poll_interval = _poll_interval_for(getattr(api, "devices", None))
+    coordinator.update_interval = poll_interval
 
     await coordinator.async_config_entry_first_refresh()
 
@@ -206,6 +225,22 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry[MysaData]) -
         previous_devices = current_devices
 
     entry.async_on_unload(coordinator.async_add_listener(check_device_changes))
+
+    # Two jobs run on a fixed 30s tick, independent of the coordinator timer:
+    # 1. The home stream heartbeat (rate-limited to 240s per home, inside the
+    #    300s window the device keeps reporting for).
+    # 2. A forced HTTP refresh when overdue. Every MQTT push calls
+    #    coordinator.async_set_updated_data(), which resets the coordinator's
+    #    refresh timer, so on accounts with chatty devices the regular poll
+    #    would otherwise never run.
+    async def _periodic_tick(_now: Any) -> None:
+        await api.client.refresh_home_streams()
+        if time.time() - api.last_http_refresh >= poll_interval.total_seconds():
+            await coordinator.async_request_refresh()
+
+    entry.async_on_unload(
+        async_track_time_interval(hass, _periodic_tick, HTTP_POLL_WATCHDOG)
+    )
 
     # Listen for options updates (no reload required)
     entry.async_on_unload(entry.add_update_listener(async_options_updated))

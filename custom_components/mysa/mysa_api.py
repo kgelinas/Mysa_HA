@@ -79,6 +79,7 @@ class MysaApi:
         self.client = MysaClient(hass, username, password, websession)
         self._capabilities_initialized: bool = False
         self._bg_polling_task: asyncio.Task[None] | None = None
+        self.last_http_refresh: float = 0.0
         # Note: we initialize Realtime here but start it later
         # Realtime needs callbacks
         # We need to ensure _on_mqtt_update matches the callback signature in Realtime
@@ -282,6 +283,7 @@ class MysaApi:
 
     async def get_state(self) -> dict[str, Any]:
         """Get full state of all devices (HTTP merge)."""
+        self.last_http_refresh = time.time()
         # Fetch fresh HTTP state
         try:
             new_states = await self.client.get_state()

@@ -8,7 +8,7 @@ from functools import partial
 from time import time
 from typing import Any, cast
 
-from aiohttp import ClientResponse, ClientSession
+from aiohttp import ClientResponse, ClientResponseError, ClientSession
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.storage import Store
@@ -32,6 +32,12 @@ _LOGGER = logging.getLogger(__name__)
 
 STORAGE_KEY = "mysa.auth"
 STORAGE_VERSION = 1
+
+# The official app POSTs /mysa-legacy/stream/home/<homeId> {"timeout": 300}
+# on home load, on returning from background and every 240s while open.
+# This asks the backend to make the home's devices report fresh readings.
+STREAM_TIMEOUT_S = 300
+STREAM_REFRESH_INTERVAL_S = 240
 
 
 class MysaClient:
@@ -57,6 +63,8 @@ class MysaClient:
         self.device_to_home: dict[str, str] = {}
         self.home_rates: dict[str, float] = {}
         self._last_command_time: dict[str, float] = {}
+        self._last_stream_request: dict[str, float] = {}
+        self._stream_failure_logged = False
 
     @property
     def is_connected(self) -> bool:
@@ -361,6 +369,64 @@ class MysaClient:
 
         return self.homes
 
+    async def request_home_stream(
+        self, home_id: str, timeout: int = STREAM_TIMEOUT_S
+    ) -> bool:
+        """Ask the backend to make a home's devices report fresh readings.
+
+        Mirrors the official app's "stream heartbeat". Never raises; returns
+        True when the backend accepted the request.
+        """
+        if not self._user_obj:
+            return False
+
+        session = self.websession or async_get_clientsession(self.hass)
+        url = f"{BASE_URL}/mysa-legacy/stream/home/{home_id}"
+        try:
+            async with session.post(
+                url,
+                json={"timeout": timeout},
+                headers=await self._get_auth_headers(),
+            ) as resp:
+                if resp.status >= 400:
+                    raise ClientResponseError(
+                        resp.request_info,
+                        resp.history,
+                        status=resp.status,
+                        message=resp.reason or "",
+                    )
+        except Exception as err:  # pylint: disable=broad-exception-caught
+            level = logging.DEBUG if self._stream_failure_logged else logging.WARNING
+            self._stream_failure_logged = True
+            _LOGGER.log(level, "Home stream request failed for %s: %s", home_id, err)
+            return False
+
+        if self._stream_failure_logged:
+            _LOGGER.info("Home stream request recovered for %s", home_id)
+            self._stream_failure_logged = False
+        _LOGGER.debug("Home stream requested for %s (timeout=%ss)", home_id, timeout)
+        return True
+
+    async def refresh_home_streams(self, force: bool = False) -> None:
+        """Send the stream heartbeat for every home that is due."""
+        now = time()
+        due = [
+            h_id
+            for home in self.homes
+            if (h_id := home.get("Id"))
+            and (
+                force
+                or now - self._last_stream_request.get(h_id, 0)
+                >= STREAM_REFRESH_INTERVAL_S
+            )
+        ]
+        if not due:
+            return
+        results = await asyncio.gather(*(self.request_home_stream(h) for h in due))
+        for h_id, ok in zip(due, results, strict=True):
+            if ok:
+                self._last_stream_request[h_id] = now
+
     def get_electricity_rate(self, device_id: str) -> float | None:
         """Get electricity rate for a device based on its home."""
         # Check explicit device mapping first
@@ -472,6 +538,9 @@ class MysaClient:
             self.devices = devices_raw
         else:
             self.devices = {}
+
+        # Wake the devices like the official app does so the next poll is fresh.
+        await self.refresh_home_streams()
 
         # Round 2: Batch Telemetry (ST1 / All Devices)
         # Now that self.devices is populated, we can target them.
