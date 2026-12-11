@@ -69,7 +69,15 @@ The structure of state updates (via both MQTT and HTTP) is standardized across m
 ## Technical Details
 
 ### Device Polling
-The Home Assistant integration polls the HTTP API every **120 seconds** to sync settings. Real-time changes are pushed via MQTT topics defined in the [MQTT Reference](MQTT_REFERENCE.md).
+The Home Assistant integration polls the HTTP API every **120 seconds** (**60 seconds** when the account has a Lite model) to sync settings. Because every MQTT push resets the coordinator's timer, a 30-second tick forces a poll whenever one is overdue. Real-time changes are pushed via MQTT topics defined in the [MQTT Reference](MQTT_REFERENCE.md).
+
+### Home Stream Heartbeat
+The official app (v4.22) does not use MQTT MsgType 11. To get fresh readings it POSTs
+`{BASE_URL}/mysa-legacy/stream/home/<homeId>` with body `{"timeout": 300}` when a home loads,
+when the app returns from background, and every 240 seconds while open. Without it, the cloud
+(`/devices/state`, `/state/batch`) only holds the device's last spontaneous report, which can
+be very old on BB-V2 / Lite devices. The integration sends this heartbeat from a 30-second tick,
+rate-limited to once per 240s per home so it never lapses past the 300s window.
 
 ### Staleness Guard
 To prevent "rubber-banding" (UI state reverting after a command), the integration ignores HTTP updates if a command was sent within the last **90 seconds**, unless the update contains a newer timestamp.
