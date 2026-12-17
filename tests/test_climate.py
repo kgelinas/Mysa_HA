@@ -4359,9 +4359,9 @@ class TestClimateConsolidated:
              with patch.object(MysaSTV10Climate, "hvac_mode", new_callable=PropertyMock) as mock_mode:
                  mock_mode.return_value = HVACMode.HEAT_COOL
                  coordinator.data = {"stv5_targeted": {"hvac_state": 4}}
-                 with patch.object(MysaSTV10Climate, "current_temperature", new_callable=PropertyMock) as mock_cur, \
-                      patch.object(MysaSTV10Climate, "target_temperature_low", new_callable=PropertyMock) as mock_low, \
-                      patch.object(MysaSTV10Climate, "target_temperature_high", new_callable=PropertyMock) as mock_high:
+                 with patch.object(MysaSTV10Climate, "native_current_temperature", new_callable=PropertyMock) as mock_cur, \
+                      patch.object(MysaSTV10Climate, "native_target_temperature_low", new_callable=PropertyMock) as mock_low, \
+                      patch.object(MysaSTV10Climate, "native_target_temperature_high", new_callable=PropertyMock) as mock_high:
 
                      mock_cur.return_value = 18.0
                      mock_low.return_value = 20.0
