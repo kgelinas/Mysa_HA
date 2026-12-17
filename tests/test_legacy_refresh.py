@@ -183,8 +183,13 @@ async def test_poll_survives_pushes_and_stops_on_unload(hass, timeout_first, cap
             if timeout_first:
                 assert "Periodic Mysa HTTP refresh exceeded 90 seconds" in caplog.text
             # Exercise the cancellation hook registered with the config entry.
-            entry.async_on_unload.assert_any_call(tasks[0].cancel)
-            tasks[0].cancel()
+            # It must return None, or HA schedules the result as a job on unload.
+            cancel_poll = next(
+                call.args[0]
+                for call in entry.async_on_unload.call_args_list
+                if getattr(call.args[0], "__name__", "") == "_cancel_poll"
+            )
+            assert cancel_poll() is None
             with pytest.raises(asyncio.CancelledError):
                 await tasks[0]
         finally:

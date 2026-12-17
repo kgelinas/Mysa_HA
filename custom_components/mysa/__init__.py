@@ -179,7 +179,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry[MysaData]) -
     poll_task = hass.async_create_background_task(
         async_poll_state(), name="mysa_http_poll"
     )
-    entry.async_on_unload(poll_task.cancel)
+
+    def _cancel_poll() -> None:
+        # Return None: async_on_unload schedules any truthy return value as a
+        # job, and Task.cancel() returns True, which makes the unload fail.
+        poll_task.cancel()
+
+    entry.async_on_unload(_cancel_poll)
 
     # Monitor for device changes during polling and remove stale devices
     previous_devices: set[str] = (
