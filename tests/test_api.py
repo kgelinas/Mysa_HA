@@ -2275,3 +2275,40 @@ class TestMysaApiRecovery:
             # Verify that we now have a NEW user object
             assert api.client._user_obj is not None
             assert api.client._user_obj.id_token == "new_token"
+
+
+@pytest.mark.asyncio
+async def test_periodic_legacy_mqtt_poll_staggers_multiple_devices():
+    """Multiple legacy devices are polled, spaced out by the stagger delay."""
+    import asyncio
+
+    from custom_components.mysa.const import MQTT_POLL_STAGGER_SECONDS
+
+    api = MysaApi.__new__(MysaApi)
+    api.hass = MagicMock()
+    api.client = MagicMock()
+    api.devices = {"dev1": {"Model": "BB-V2"}, "dev2": {"Model": "BB-V2"}}
+    api.realtime = MagicMock(spec=MysaRealtime)
+    api.realtime.is_connected = True
+    api.async_send_state_poll = AsyncMock()
+
+    sleeps = []
+
+    async def fake_sleep(delay):
+        sleeps.append(delay)
+        # 1st = 120s cycle, 2nd = stagger between dev1/dev2, 3rd = next cycle -> stop
+        if len(sleeps) >= 3:
+            raise asyncio.CancelledError()
+
+    with patch("asyncio.sleep", side_effect=fake_sleep):
+        try:
+            await api._periodic_legacy_mqtt_poll()
+        except asyncio.CancelledError:
+            pass
+
+    # Both devices polled in the single completed cycle
+    assert api.async_send_state_poll.call_count == 2
+    api.async_send_state_poll.assert_any_call("dev1")
+    api.async_send_state_poll.assert_any_call("dev2")
+    # The stagger delay separated the two sends
+    assert MQTT_POLL_STAGGER_SECONDS in sleeps

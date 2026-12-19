@@ -22,6 +22,11 @@ MQTT_KEEPALIVE: int = 60
 MQTT_PING_INTERVAL: int = 25
 """Interval between MQTT PINGREQ packets (less than keepalive)"""
 
+MQTT_POLL_STAGGER_SECONDS: float = 0.25
+"""Delay between successive per-device MsgType 11 polls, so they are not all
+published in the same event-loop tick (defense-in-depth against broker
+duplicate/rate heuristics; the packet-ID allocator is the primary fix)."""
+
 MQTT_USER_AGENT: str = "okhttp/4.11.0"
 """User-Agent header matching Mysa Android app"""
 

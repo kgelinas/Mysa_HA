@@ -32,6 +32,7 @@ from custom_components.mysa.mqtt import (
     parse,
     parse_one,
     pingreq,
+    puback,
     publish,
     subscribe,
 )
@@ -150,6 +151,17 @@ class TestPacketBuilders:
         flags = pkt[0] & 0x0F
         assert flags & 0x08  # DUP
         assert flags & 0x01  # RETAIN
+
+    def test_puback_packet(self):
+        """Test PUBACK packet creation and round-trip parse."""
+        pkt = puback(1234)
+
+        assert pkt[0] == 0x40  # PUBACK type
+        assert pkt[1] == 0x02  # remaining length (2 bytes of packet id)
+        assert len(pkt) == 4
+        parsed = parse_one(pkt)
+        assert isinstance(parsed, PubackPacket)
+        assert parsed.packet_id == 1234
 
 
 # ===========================================================================

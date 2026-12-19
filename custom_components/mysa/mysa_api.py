@@ -21,6 +21,7 @@ from .client import MysaClient
 from .const import (
     AC_FAN_MODES_REVERSE,
     AC_SWING_MODES_REVERSE,
+    MQTT_POLL_STAGGER_SECONDS,
 )
 from .device import MysaDeviceLogic
 from .mysa_auth import BASE_URL
@@ -2015,18 +2016,27 @@ class MysaApi:
                 if not self.realtime.is_connected:
                     continue
 
-                poll_tasks = []
-                for device_id, device_data in self.devices.items():
-                    if not MysaDeviceLogic.is_stv10_device(device_data):
-                        poll_tasks.append(self.async_send_state_poll(device_id))
+                poll_device_ids = [
+                    device_id
+                    for device_id, device_data in self.devices.items()
+                    if not MysaDeviceLogic.is_stv10_device(device_data)
+                ]
 
-                if poll_tasks:
-                    results = await asyncio.gather(*poll_tasks, return_exceptions=True)
-                    for res in results:
-                        if isinstance(res, Exception):
-                            # We can't easily get the ID here without zipping,
-                            # but this is enough for coverage
-                            _LOGGER.error("Error in legacy MQTT polling task: %s", res)
+                # Stagger the per-device MsgType 11 polls ~250 ms apart instead of
+                # firing them all in one event-loop tick via gather. The per-
+                # connection packet-ID allocator is the real fix for the
+                # duplicate-ID drop; spacing the sends is cheap insurance.
+                for idx, device_id in enumerate(poll_device_ids):
+                    if idx:
+                        await asyncio.sleep(MQTT_POLL_STAGGER_SECONDS)
+                    try:
+                        await self.async_send_state_poll(device_id)
+                    except Exception as e:  # pylint: disable=broad-except
+                        _LOGGER.error(
+                            "Error in legacy MQTT polling task for %s: %s",
+                            device_id,
+                            e,
+                        )
             except asyncio.CancelledError:
                 _LOGGER.debug("Legacy MQTT polling task cancelled")
                 break
