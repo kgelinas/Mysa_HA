@@ -1343,3 +1343,100 @@ async def test_realtime_send_command_persistent_only_failure():
     with patch.object(realtime, "_send_one_off_command", AsyncMock()) as mock_one_off:
         await realtime.send_command("dev1", {}, "user1", use_persistent_only=True)
         mock_one_off.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_next_packet_id_allocator(mock_hass):
+    """Packet IDs increment, wrap at 65535, and never use 0."""
+    rt = MysaRealtime(mock_hass, AsyncMock(), MagicMock())
+
+    # Starts at 1 and increments
+    assert rt._next_packet_id() == 1
+    assert rt._next_packet_id() == 2
+
+    # Wraps past 65535 straight back to 1, skipping 0 (reserved)
+    rt._packet_id = 65534
+    assert rt._next_packet_id() == 65535
+    assert rt._next_packet_id() == 1
+
+
+@pytest.mark.asyncio
+async def test_send_command_unique_packet_ids(mock_hass, mock_ws):
+    """Concurrent persistent sends must each carry a distinct packet ID.
+
+    This is the regression guard for the bug where every QoS 1 PUBLISH used a
+    hard-coded packet_id=7, so the broker dropped all but the first.
+    """
+    rt = MysaRealtime(mock_hass, AsyncMock(), MagicMock())
+    rt._mqtt_ws = mock_ws
+
+    sent_frames = []
+    mock_ws.send.side_effect = lambda frame: sent_frames.append(frame)
+
+    # Fire five commands concurrently, exactly like the periodic poll loop
+    await asyncio.gather(
+        *[rt.send_command(f"dev{i}", {"a": i}, "u1", wrap=False) for i in range(5)]
+    )
+
+    packet_ids = [mqtt.parse_one(bytearray(frame)).packetid for frame in sent_frames]
+    assert len(packet_ids) == 5
+    assert len(set(packet_ids)) == 5  # all unique, no collision
+    assert 0 not in packet_ids
+
+
+@pytest.mark.asyncio
+async def test_run_mqtt_loop_sends_puback_for_qos1(mock_hass, mock_ws):
+    """Inbound QoS 1 PUBLISH is acknowledged so the broker stops retransmitting."""
+    rt = MysaRealtime(mock_hass, AsyncMock(), MagicMock())
+
+    pkt = mqtt.PublishPacket(
+        0, 1, 0, "/v1/dev/dev1/out", 1234,
+        b'{"msg": 44, "body": {"state": {"t": 1}}}',
+    )
+
+    async def recv_side_effect():
+        if mock_ws.recv.call_count == 1:
+            return b"data"
+        raise Exception("Stop loop")
+
+    mock_ws.recv.side_effect = recv_side_effect
+
+    with patch(
+        "custom_components.mysa.realtime.parse_mqtt_packet", return_value=pkt
+    ):
+        try:
+            await rt._run_mqtt_loop(mock_ws)
+        except Exception:
+            pass
+
+    sent_frames = [call.args[0] for call in mock_ws.send.call_args_list]
+    assert mqtt.puback(1234) in sent_frames
+
+
+@pytest.mark.asyncio
+async def test_run_mqtt_loop_no_puback_for_qos0(mock_hass, mock_ws):
+    """QoS 0 inbound messages are not acknowledged (no PUBACK)."""
+    rt = MysaRealtime(mock_hass, AsyncMock(), MagicMock())
+
+    pkt = mqtt.PublishPacket(
+        0, 0, 0, "/v1/dev/dev1/out", None,
+        b'{"msg": 44, "body": {"state": {"t": 1}}}',
+    )
+
+    async def recv_side_effect():
+        if mock_ws.recv.call_count == 1:
+            return b"data"
+        raise Exception("Stop loop")
+
+    mock_ws.recv.side_effect = recv_side_effect
+
+    with patch(
+        "custom_components.mysa.realtime.parse_mqtt_packet", return_value=pkt
+    ):
+        try:
+            await rt._run_mqtt_loop(mock_ws)
+        except Exception:
+            pass
+
+    # No frame was sent back for a QoS 0 delivery
+    assert mock_ws.send.call_count == 0

@@ -57,6 +57,7 @@ class MysaRealtime:
         self._use_batch = False  # Disabled in Core (not needed for history)
         self._batch_retry_time = 0.0
         self._last_packet_time = 0.0  # Time of last received MQTT packet
+        self._packet_id = 0  # Last used MQTT packet identifier (per connection)
 
     @property
     def is_running(self) -> bool:
@@ -67,6 +68,19 @@ class MysaRealtime:
     def last_packet_time(self) -> float:
         """Return timestamp of last received packet."""
         return self._last_packet_time
+
+    def _next_packet_id(self) -> int:
+        """Allocate a fresh MQTT packet identifier.
+
+        MQTT 3.1.1 forbids reusing a packet ID while an earlier QoS 1 PUBLISH
+        with that ID is still awaiting its PUBACK. Reusing a constant ID (the
+        old behaviour) made the broker treat concurrently-published commands as
+        duplicate retransmissions and drop all but the first. Increment and wrap
+        at 65535, skipping 0 (reserved). This runs synchronously on the event
+        loop, so concurrent callers each get a distinct ID.
+        """
+        self._packet_id = (self._packet_id % 65535) + 1
+        return self._packet_id
 
     @property
     def is_connected(self) -> bool:
@@ -253,8 +267,9 @@ class MysaRealtime:
                 if not sub_topics:
                     continue
 
-                # Packet ID starting at 1 and incrementing
-                sub_pkt = mqtt.subscribe(i // chunk_size + 1, sub_topics)
+                # Allocate from the shared per-connection packet-ID pool so
+                # SUBSCRIBE IDs never collide with concurrent PUBLISH IDs.
+                sub_pkt = mqtt.subscribe(self._next_packet_id(), sub_topics)
                 await ws.send(sub_pkt)
 
                 # Wait for SUBACK, ignoring any intervening PUBLISH packets
@@ -339,7 +354,7 @@ class MysaRealtime:
                     pkt = parse_mqtt_packet(msg)
                     if pkt:
                         if isinstance(pkt, mqtt.PublishPacket):
-                            await self._process_mqtt_publish(pkt)
+                            await self._ack_and_process_publish(ws, pkt)
                         elif (
                             hasattr(pkt, "pkt_type")
                             and pkt.pkt_type == mqtt.MQTT_PACKET_PINGRESP
@@ -380,6 +395,18 @@ class MysaRealtime:
                     "MQTT heartbeat watchdog: No traffic received for 600s, forcing reconnection..."
                 )
                 raise RuntimeError("MQTT silence watchdog triggered")
+
+    async def _ack_and_process_publish(
+        self, ws: Any, packet: mqtt.PublishPacket
+    ) -> None:
+        """Acknowledge a QoS 1 delivery, then process it.
+
+        Without the PUBACK the broker redelivers every QoS 1 message
+        indefinitely, so one poll reply becomes a stream of duplicates.
+        """
+        if packet.qos == 1 and packet.packetid is not None:
+            await ws.send(mqtt.puback(packet.packetid))
+        await self._process_mqtt_publish(packet)
 
     async def _process_mqtt_publish(self, packet: mqtt.PublishPacket) -> None:
         # pylint: disable=too-many-branches
@@ -712,7 +739,12 @@ class MysaRealtime:
                 # 2. Publish
                 # Note: We use QoS 1 for commands to ensure delivery
                 pub_pkt = mqtt.publish(
-                    topic, False, 1, False, packet_id=7, payload=json_payload.encode()
+                    topic,
+                    False,
+                    1,
+                    False,
+                    packet_id=self._next_packet_id(),
+                    payload=json_payload.encode(),
                 )
                 await self._mqtt_ws.send(pub_pkt)
                 return  # Success
@@ -751,7 +783,12 @@ class MysaRealtime:
         try:
             # QoS 1 for control messages
             pub_pkt = mqtt.publish(
-                topic, False, 1, False, packet_id=10, payload=json_payload.encode()
+                topic,
+                False,
+                1,
+                False,
+                packet_id=self._next_packet_id(),
+                payload=json_payload.encode(),
             )
             await self._mqtt_ws.send(pub_pkt)
             _LOGGER.debug("Published to %s: %s", topic, json_payload)

@@ -143,6 +143,11 @@ def disconnect() -> bytes:
     return struct.pack("!BB", MQTT_PACKET_DISCONNECT << 4, 0)
 
 
+def puback(packet_id: int) -> bytes:
+    """Create a PUBACK packet acknowledging a received QoS 1 PUBLISH."""
+    return struct.pack("!BBH", MQTT_PACKET_PUBACK << 4, 2, packet_id)
+
+
 def subscribe(packetid: int, topicspecs: list[SubscriptionSpec]) -> bytes:
     """Create a SUBSCRIBE packet."""
     remaining_len = 2  # packetid
