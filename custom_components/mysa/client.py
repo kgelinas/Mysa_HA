@@ -5,7 +5,7 @@ import json
 import logging
 import re
 from functools import partial
-from time import time
+from time import monotonic, time
 from typing import Any, cast
 
 from aiohttp import ClientResponse, ClientSession
@@ -51,6 +51,8 @@ class MysaClient:
         self.websession = websession
         self._user_obj: CognitoUser | None = None
         self._user_id: str | None = None  # Mysa User UUID
+        self._refresh_lock = asyncio.Lock()
+        self._retry_login_at = 0.0
         self._store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, STORAGE_KEY)
         self.devices: dict[str, Any] = {}
         self.homes: list[Any] = []
@@ -68,34 +70,52 @@ class MysaClient:
         """Return the user ID."""
         return self._user_id
 
+    async def _refresh_session(self) -> CognitoUser:
+        """Renew once across firmware, state and MQTT requests for this account."""
+        async with self._refresh_lock:
+            user = self._user_obj
+            if user is None:
+                raise RuntimeError("Not authenticated")
+            claims = user.id_claims
+            if user.id_token and (not claims or time() <= claims.get("exp", 0) - 60):
+                return user
+            if monotonic() < self._retry_login_at:
+                raise RuntimeError("Mysa sign-in retry pending")
+
+            try:
+                await user.renew_access_token()
+            except Exception as err:
+                # Firmware checks swallow failures. Clearing the session here
+                # would strand every later poll before it can receive a 401.
+                if "NotAuthorizedException" not in str(err) and (
+                    "refresh token has expired" not in str(err).lower()
+                ):
+                    raise
+
+                # Keep the existing account ID. The normal login helper fetches
+                # it via _get_auth_headers, which would re-enter this lock.
+                self._retry_login_at = monotonic() + 300
+                try:
+                    user = await login(self.username, self.password)
+                except Exception as exc:
+                    raise RuntimeError(
+                        "Mysa sign-in failed, retry in 5 minutes"
+                    ) from exc
+                self._user_obj = user
+                self._retry_login_at = 0.0
+                await self._store_async_save_current_tokens()
+                _LOGGER.info("Mysa session restored after token expiry")
+            return user
+
     async def _get_auth_headers(self) -> dict[str, str]:
         """Get authorization headers, refreshing token if needed."""
         if not self._user_obj:
             return {}
 
-        # Check if token needs refresh (within 60 seconds of expiry)
-        if (
-            self._user_obj.id_claims
-            and time() > self._user_obj.id_claims.get("exp", 0) - 60
-        ):
-            # Renew token (now async, no executor needed)
-            try:
-                await self._user_obj.renew_access_token()
-            except Exception as e:
-                # If renewal fails (e.g. Refresh Token Expired), clear user object.
-                # This will force the next authenticate() call to use password credentials
-                # or cause the current request to return a 401 which triggers self-healing.
-                _LOGGER.warning(
-                    "Failed to renew access token for %s: %s. Clearing session.",
-                    self.username,
-                    e,
-                )
-                self._user_obj = None
-                return {}
-
+        user = await self._refresh_session()
         headers = dict(CLIENT_HEADERS)
-        if self._user_obj.id_token:
-            headers["authorization"] = self._user_obj.id_token
+        if user.id_token:
+            headers["authorization"] = user.id_token
         return headers
 
     async def authenticate(self, use_cache: bool = True) -> bool:
@@ -567,13 +587,11 @@ class MysaClient:
 
     async def get_signed_mqtt_url(self) -> str:
         """Get signed MQTT URL with fresh credentials."""
-        if not self._user_obj:
-            raise RuntimeError("Not authenticated")
+        user = await self._refresh_session()
+        signed_url, new_user_obj = await refresh_and_sign_url(user)
 
-        signed_url, new_user_obj = await refresh_and_sign_url(self._user_obj)
-
-        # Update user object if it was refreshed
-        if new_user_obj is not self._user_obj:
+        # Do not overwrite a newer HTTP session while signing the URL.
+        if new_user_obj is not user and self._user_obj is user:
             self._user_obj = new_user_obj
 
         return signed_url

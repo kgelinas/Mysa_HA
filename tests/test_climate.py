@@ -3578,6 +3578,7 @@ class TestMysaSTV10ClimateExtended:
         device_data = {"Model": "ST-V1-0", "Name": "ST-V1-0"}
         api = MagicMock()
         api.states = {}
+        api.fetch_stv10_shadows = AsyncMock()
         coordinator = MagicMock()
         coordinator.data = api.states
         entry = MagicMock()

@@ -746,6 +746,7 @@ class TestMysaClient:
         client = MysaClient(mock_hass, "u", "p")
         client._user_obj = MagicMock()
 
+        client._user_obj.id_claims = {"exp": time.time() + 3600}
         with patch("custom_components.mysa.client.refresh_and_sign_url") as mock_sign:
             # Case 1: Same user obj
             mock_sign.return_value = ("url1", client._user_obj)
