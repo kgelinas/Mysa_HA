@@ -2253,7 +2253,10 @@ class TestMysaApiRecovery:
 
             api.client._user_obj = mock_user
 
-            # Sequential session results
+            # Renewal now signs in before opening an HTTP request. Exercise
+            # the existing 401 retry too if that new token is rejected.
+            fresh = MagicMock(id_claims={"exp": time.time() + 3600}, id_token="fresh")
+            api.client._store = AsyncMock()
             mock_session.get.side_effect = [
                 mock_resp_401,
                 mock_resp_401,  # Round 1
@@ -2265,7 +2268,9 @@ class TestMysaApiRecovery:
             ]
 
             # 3. Execution
-            result = await api.get_state()
+            with patch("custom_components.mysa.client.login", return_value=fresh) as login:
+                result = await api.get_state()
+            login.assert_awaited_once()
 
             # 4. Verification
             assert isinstance(result, dict)
